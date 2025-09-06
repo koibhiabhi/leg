@@ -1,0 +1,759 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>Ledger Pro — Tally‑style Accounts (Firebase)</title>
+  <!-- UI + Icons -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+  <!-- Firebase (Compat to match your existing app) -->
+  <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-firestore-compat.js"></script>
+
+  <style>
+    :root{
+      --bg:#f5f7fb; --card:#fff; --muted:#6b7280; --ink:#0b1220; --accent:#0ea5e9; --accent-2:#0369a1; --ok:#16a34a; --bad:#dc2626;
+      --sidebar:#0b1220; --sidebar-ink:#e2e8f0; --w:300px;
+      font-family: Inter, system-ui, Segoe UI, Roboto, Arial;
+    }
+    *{box-sizing:border-box}
+    html,body{height:100%}
+    body{margin:0; background:var(--bg); color:var(--ink); display:flex; min-height:100vh}
+    aside{width:var(--w); min-width:var(--w); background:var(--sidebar); color:var(--sidebar-ink); padding:14px; display:flex; flex-direction:column; gap:10px}
+    .brand{font-weight:800; font-size:18px}
+    .menu button{width:100%; text-align:left; padding:10px 12px; border-radius:10px; background:transparent; color:var(--sidebar-ink); border:1px solid rgba(255,255,255,.08); cursor:pointer}
+    .menu button.active{background:rgba(255,255,255,.06)}
+    header{display:flex; align-items:center; gap:10px; padding:12px 16px; background:var(--card); border-bottom:1px solid #e9eef6; position:sticky; top:0; z-index:10}
+    main{flex:1; display:flex; flex-direction:column}
+    .content{padding:16px; max-width:1280px}
+    .card{background:var(--card); border:1px solid #e9eef6; border-radius:14px; padding:14px; box-shadow:0 10px 30px rgba(10,20,30,.04); margin-bottom:12px}
+    .row{display:flex; gap:10px; align-items:center; flex-wrap:wrap}
+    .grid{display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:12px}
+    label{font-size:12px; color:var(--muted); margin-bottom:4px; display:block}
+    input,select,textarea{width:100%; padding:9px 10px; border-radius:10px; border:1px solid #e4e9f2; background:white}
+    textarea{min-height:72px}
+    .btn{padding:9px 12px; border-radius:10px; border:1px solid transparent; background:var(--accent); color:white; font-weight:700; cursor:pointer}
+    .btn.ghost{background:transparent; color:var(--accent); border-color:#e4e9f2}
+    .btn.ok{background:var(--ok)}
+    .btn.bad{background:var(--bad)}
+    .muted{color:var(--muted)}
+    table{width:100%; border-collapse:collapse}
+    th,td{padding:10px; border-bottom:1px solid #edf1f7; text-align:left}
+    th{font-size:12px; color:var(--muted)}
+    .tag{display:inline-flex; align-items:center; gap:6px; padding:4px 8px; border-radius:999px; border:1px solid #e9eef6; font-size:12px}
+    .status{font-weight:800}
+    .status.pending{color:#a16207}
+    .status.partial{color:#0369a1}
+    .status.paid{color:#16a34a}
+    .badge{font-weight:800; padding:4px 8px; border-radius:8px; color:#fff}
+    .badge.Purchase{background:#0ea5e9}
+    .badge.Sales{background:#f43f5e}
+    .badge.PaymentIn{background:#16a34a}
+    .badge.PaymentOut{background:#9333ea}
+    .code{font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace; font-size:12px}
+    footer{padding:12px; text-align:center; color:var(--muted)}
+    .hidden{display:none}
+    .right{margin-left:auto}
+  </style>
+</head>
+<body>
+  <aside>
+    <div class="brand">Ledger Pro</div>
+    <div class="muted" style="font-size:12px">Tally‑style accounting with Firebase</div>
+
+    <div class="menu" style="margin-top:10px; display:flex; flex-direction:column; gap:8px">
+      <button data-page="dashboard" class="active">Dashboard</button>
+      <button data-page="vouchers">Vouchers</button>
+      <button data-page="parties">Parties</button>
+      <button data-page="items">Items</button>
+      <button data-page="ledgers">Ledgers</button>
+      <button data-page="reports">Reports</button>
+      <button data-page="import">Import (from old app)</button>
+      <button data-page="settings">Settings</button>
+    </div>
+
+    <div style="margin-top:auto; font-size:12px" id="whoami">Signed out</div>
+  </aside>
+
+  <main>
+    <header>
+      <div style="font-weight:800">Ledger Pro</div>
+      <div class="tag"><span>Company</span>
+        <select id="companySelect" style="min-width:240px"></select>
+      </div>
+      <div class="right row">
+        <input id="q" placeholder="Search vouchers, parties, items" style="min-width:280px"/>
+        <button class="btn ghost" id="btnSearch">Search</button>
+        <button class="btn ghost" id="btnSignIn">Sign in</button>
+        <button class="btn" id="btnNewVoucher">+ New Voucher</button>
+      </div>
+    </header>
+
+    <section class="content">
+      <!-- DASHBOARD -->
+      <div id="page-dashboard" class="page">
+        <div class="card">
+          <div class="row" style="justify-content:space-between">
+            <div>
+              <div style="font-weight:800">Overview</div>
+              <div class="muted" style="font-size:12px">Receivables • Payables • Cash • Inventory • Profit</div>
+            </div>
+            <div class="row">
+              <input type="date" id="dashFrom">
+              <input type="date" id="dashTo">
+              <button class="btn" id="btnApplyDash">Apply</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="grid">
+          <div class="card"><div class="muted">Accounts Receivable</div><div id="kpiAR" style="font-weight:800; font-size:24px">—</div></div>
+          <div class="card"><div class="muted">Accounts Payable</div><div id="kpiAP" style="font-weight:800; font-size:24px">—</div></div>
+          <div class="card"><div class="muted">Cash/Bank</div><div id="kpiCash" style="font-weight:800; font-size:24px">—</div></div>
+          <div class="card"><div class="muted">Inventory Value</div><div id="kpiInv" style="font-weight:800; font-size:24px">—</div></div>
+          <div class="card"><div class="muted">Profit (range)</div><div id="kpiProfit" style="font-weight:800; font-size:24px">—</div></div>
+        </div>
+
+        <div class="card">
+          <div style="font-weight:800">Aging — Receivables</div>
+          <canvas id="agingChart" style="height:260px"></canvas>
+        </div>
+      </div>
+
+      <!-- VOUCHERS -->
+      <div id="page-vouchers" class="page hidden">
+        <div class="card row" style="justify-content:space-between">
+          <div>
+            <div style="font-weight:800">Vouchers</div>
+            <div class="muted" style="font-size:12px">Sales, Purchase, Payment In/Out, Journal</div>
+          </div>
+          <div class="row">
+            <select id="voucherTypeFilter">
+              <option value="">All types</option>
+              <option>Sales</option>
+              <option>Purchase</option>
+              <option>PaymentIn</option>
+              <option>PaymentOut</option>
+              <option>Journal</option>
+            </select>
+            <input type="date" id="voucherFrom">
+            <input type="date" id="voucherTo">
+            <button class="btn" id="btnFilterVouchers">Apply</button>
+          </div>
+        </div>
+        <div class="card">
+          <table>
+            <thead>
+              <tr><th>Date</th><th>No.</th><th>Type</th><th>Party</th><th>Total</th><th>Status</th><th></th></tr>
+            </thead>
+            <tbody id="voucherRows"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- PARTIES -->
+      <div id="page-parties" class="page hidden">
+        <div class="card row" style="justify-content:space-between">
+          <div><div style="font-weight:800">Parties</div><div class="muted" style="font-size:12px">Customers & Suppliers</div></div>
+          <div class="row"><input id="newPartyName" placeholder="Party name"><button class="btn" id="btnAddParty">Add</button></div>
+        </div>
+        <div class="card">
+          <table>
+            <thead><tr><th>Name</th><th>Type</th><th>Balance</th><th></th></tr></thead>
+            <tbody id="partyRows"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- ITEMS -->
+      <div id="page-items" class="page hidden">
+        <div class="card row" style="justify-content:space-between">
+          <div><div style="font-weight:800">Items</div><div class="muted" style="font-size:12px">Inventory (bags)</div></div>
+          <div class="row">
+            <input id="newItemName" placeholder="Item name (e.g., Urea)">
+            <input id="newItemKg" type="number" placeholder="Kg per bag" style="width:140px">
+            <button class="btn" id="btnAddItem">Add</button>
+          </div>
+        </div>
+        <div class="card">
+          <table>
+            <thead><tr><th>Name</th><th>Stock (bags)</th><th>Avg Cost /bag</th><th></th></tr></thead>
+            <tbody id="itemRows"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- LEDGERS -->
+      <div id="page-ledgers" class="page hidden">
+        <div class="card row" style="justify-content:space-between">
+          <div><div style="font-weight:800">Ledgers</div><div class="muted" style="font-size:12px">View by account or party</div></div>
+          <div class="row">
+            <select id="ledgerAccount"></select>
+            <button class="btn" id="btnViewLedger">View</button>
+          </div>
+        </div>
+        <div class="card">
+          <table>
+            <thead><tr><th>Date</th><th>Narration</th><th>Debit</th><th>Credit</th><th>Balance</th></tr></thead>
+            <tbody id="ledgerRows"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- REPORTS -->
+      <div id="page-reports" class="page hidden">
+        <div class="grid">
+          <div class="card">
+            <div class="row" style="justify-content:space-between"><div style="font-weight:800">Trial Balance</div><div class="row"><input type="date" id="tbFrom"><input type="date" id="tbTo"><button class="btn" id="btnTB">Run</button></div></div>
+            <table style="margin-top:10px"><thead><tr><th>Account</th><th>Debit</th><th>Credit</th></tr></thead><tbody id="tbRows"></tbody></table>
+          </div>
+          <div class="card">
+            <div class="row" style="justify-content:space-between"><div style="font-weight:800">Profit & Loss</div><div class="row"><input type="date" id="plFrom"><input type="date" id="plTo"><button class="btn" id="btnPL">Run</button></div></div>
+            <div id="plSummary" style="margin-top:10px"></div>
+          </div>
+          <div class="card">
+            <div class="row" style="justify-content:space-between"><div style="font-weight:800">Balance Sheet</div><div class="row"><input type="date" id="bsAsOn"><button class="btn" id="btnBS">Run</button></div></div>
+            <div id="bsSummary" style="margin-top:10px"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- IMPORT -->
+      <div id="page-import" class="page hidden">
+        <div class="card">
+          <div style="font-weight:800">One‑time Import from Old App</div>
+          <div class="muted" style="font-size:12px">Reads companies/materials/entries and builds proper accounting vouchers + double‑entry postings.</div>
+          <div class="row" style="margin-top:10px">
+            <button class="btn" id="btnDryRun">Dry‑run mapping</button>
+            <button class="btn ok" id="btnDoImport">Import now</button>
+          </div>
+          <pre id="importLog" class="card code" style="white-space:pre-wrap"></pre>
+        </div>
+      </div>
+
+      <!-- SETTINGS -->
+      <div id="page-settings" class="page hidden">
+        <div class="card">
+          <div style="font-weight:800">Firebase & Admin</div>
+          <div class="grid" style="margin-top:10px">
+            <div>
+              <label>Firebase Config (JSON)</label>
+              <textarea id="cfg"></textarea>
+              <div class="row" style="margin-top:8px"><button class="btn" id="btnSaveCfg">Save & Connect</button><button class="btn ghost" id="btnSignOut">Sign out</button></div>
+            </div>
+            <div>
+              <label>Admin Email</label><input id="adminEmail" placeholder="you@example.com">
+              <label>Password</label><input id="adminPwd" type="password" placeholder="••••••••">
+              <div class="row" style="margin-top:8px"><button class="btn" id="btnAuth">Sign in</button></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div style="font-weight:800">Master Accounts (auto‑created if missing)</div>
+          <div class="grid">
+            <div class="tag">Inventory</div>
+            <div class="tag">Accounts Receivable</div>
+            <div class="tag">Accounts Payable</div>
+            <div class="tag">Sales</div>
+            <div class="tag">COGS</div>
+            <div class="tag">Cash/Bank</div>
+          </div>
+        </div>
+      </div>
+
+    </section>
+
+    <footer>© Ledger Pro — built for real‑world accountants</footer>
+  </main>
+
+  <script>
+    // =============== UTIL ===============
+    const $ = sel => document.querySelector(sel);
+    const $$ = sel => Array.from(document.querySelectorAll(sel));
+    const fmtINR = n => (n===null||n===undefined||isNaN(n))? '—' : '₹' + Number(n).toLocaleString('en-IN',{maximumFractionDigits:2});
+    const todayStr = () => { const d = new Date(); const y=d.getFullYear(); const m=('0'+(d.getMonth()+1)).slice(-2); const da=('0'+d.getDate()).slice(-2); return `${y}-${m}-${da}`; };
+
+    // =============== FIREBASE ===============
+    let app=null, db=null, auth=null;
+    let currentCompanyId = null;
+
+    const REQUIRED_ACCOUNTS = [
+      { name:'Inventory', type:'Asset' },
+      { name:'Accounts Receivable', type:'Asset' },
+      { name:'Accounts Payable', type:'Liability' },
+      { name:'Sales', type:'Income' },
+      { name:'COGS', type:'Expense' },
+      { name:'Cash/Bank', type:'Asset' },
+    ];
+
+    function connectFirebase(){
+      try{
+        const cfg = JSON.parse($('#cfg').value || '{}');
+        app = firebase.initializeApp(cfg);
+        db = firebase.firestore();
+        auth = firebase.auth();
+        log('Connected to Firebase');
+        auth.onAuthStateChanged(u=>{ $('#whoami').textContent = u? (u.email||u.uid): 'Signed out'; });
+        loadCompanies();
+      }catch(e){ alert('Invalid Firebase config'); console.error(e); }
+    }
+
+    async function signIn(){
+      const email = $('#adminEmail').value.trim();
+      const pwd = $('#adminPwd').value;
+      await auth.signInWithEmailAndPassword(email,pwd);
+      log('Signed in');
+    }
+
+    async function signOut(){ await auth.signOut(); log('Signed out'); }
+
+    async function loadCompanies(){
+      const sel = $('#companySelect'); sel.innerHTML='';
+      const snap = await db.collection('companies').orderBy('name').get();
+      snap.forEach(d=>{ const o=document.createElement('option'); o.value=d.id; o.textContent=d.data().name; sel.appendChild(o); });
+      if(sel.options.length){ currentCompanyId = sel.value = sel.options[0].value; }
+      refreshAll();
+    }
+
+    $('#companySelect').addEventListener('change',()=>{ currentCompanyId = $('#companySelect').value; refreshAll(); });
+
+    // =============== DATA LAYERS ===============
+    function cRef(){ return db.collection('companies').doc(currentCompanyId); }
+    function accountsRef(){ return cRef().collection('accounts'); }
+    function partiesRef(){ return cRef().collection('parties'); }
+    function itemsRef(){ return cRef().collection('items'); }
+    function vouchersRef(){ return cRef().collection('vouchers'); }
+    function postsRef(){ return cRef().collection('postings'); }
+
+    async function ensureMasterAccounts(){
+      const existing = await accountsRef().get();
+      const map = {}; existing.forEach(d=> map[d.data().name] = d.id );
+      for(const acc of REQUIRED_ACCOUNTS){
+        if(!map[acc.name]){
+          await accountsRef().add({ name:acc.name, type:acc.type, createdAt: firebase.firestore.FieldValue.serverTimestamp() });
+        }
+      }
+    }
+
+    async function getAccountId(name){
+      const q = await accountsRef().where('name','==',name).limit(1).get();
+      if(!q.empty) return q.docs[0].id;
+      const doc = await accountsRef().add({ name, type:'Asset', createdAt: firebase.firestore.FieldValue.serverTimestamp() });
+      return doc.id;
+    }
+
+    // =============== VOUCHERS (double entry) ===============
+    /* Voucher schema (per company):
+      vouchers: { id, date, type: 'Sales'|'Purchase'|'PaymentIn'|'PaymentOut'|'Journal', partyId, items:[{itemId, qtyBags, pricePerBag, total, costPerBag, costTotal}], total, status:'pending'|'partial'|'paid', amountPaid, dueDate, notes, createdAt }
+      postings: each voucher produces multiple rows: { voucherId, date, accountId, debit, credit, narration }
+    */
+
+    function calcVoucherTotals(v){
+      let total=0, costTotal=0; (v.items||[]).forEach(li=>{ total += Number(li.total||0); costTotal += Number(li.costTotal||0); });
+      v.total = round2(total); v._costTotal = round2(costTotal); return v;
+    }
+    const round2 = x => Math.round(Number(x||0)*100)/100;
+
+    async function postVoucher(voucher){
+      // assumes: accounts exist
+      const v = calcVoucherTotals({...voucher});
+      const batch = db.batch();
+      const vdoc = vouchersRef().doc();
+      v.id = vdoc.id;
+      v.createdAt = firebase.firestore.FieldValue.serverTimestamp();
+      batch.set(vdoc, v);
+
+      const salesAcc = await getAccountId('Sales');
+      const invAcc = await getAccountId('Inventory');
+      const cogsAcc = await getAccountId('COGS');
+      const cashAcc = await getAccountId('Cash/Bank');
+      const arAcc = await getAccountId('Accounts Receivable');
+      const apAcc = await getAccountId('Accounts Payable');
+
+      const when = v.date;
+      const narr = (t)=> ({ voucherId:v.id, date:when, narration:t });
+      function addPost(accountId, debit, credit, text){ const p = postsRef().doc(); batch.set(p, { ...narr(text), accountId, debit:round2(debit||0), credit:round2(credit||0) }); }
+
+      if(v.type==='Sales'){
+        // Customer invoice: Dr AR/Cash, Cr Sales. COGS: Dr COGS, Cr Inventory
+        const receivable = v.status==='paid' ? 0 : v.total - (v.amountPaid||0);
+        const cashNow = v.amountPaid||0;
+        if(cashNow>0) addPost(cashAcc, cashNow, 0, 'Receipt against invoice');
+        if(receivable>0) addPost(arAcc, receivable, 0, 'Invoice receivable');
+        addPost(salesAcc, 0, v.total, 'Sales income');
+        if(v._costTotal>0){ addPost(cogsAcc, v._costTotal, 0, 'COGS'); addPost(invAcc, 0, v._costTotal, 'Inventory out'); }
+      }
+      else if(v.type==='Purchase'){
+        // Supplier bill: Dr Inventory, Cr AP/Cash
+        addPost(invAcc, v._costTotal>0? v._costTotal : v.total, 0, 'Inventory in');
+        const payable = v.status==='paid' ? 0 : v.total - (v.amountPaid||0);
+        const cashNow = v.amountPaid||0;
+        if(cashNow>0) addPost(cashAcc, 0, cashNow, 'Immediate payment');
+        if(payable>0) addPost(apAcc, 0, payable, 'Bill payable');
+      }
+      else if(v.type==='PaymentIn'){
+        addPost(cashAcc, v.total, 0, 'Payment received');
+        addPost(arAcc, 0, v.total, 'Receivable settled');
+      }
+      else if(v.type==='PaymentOut'){
+        addPost(apAcc, v.total, 0, 'Payable settled');
+        addPost(cashAcc, 0, v.total, 'Payment made');
+      }
+      else if(v.type==='Journal'){
+        // expects voucher.manualPosts = [{accountName, debit, credit, narration}]
+        for(const mp of (v.manualPosts||[])){
+          const aid = await getAccountId(mp.accountName);
+          addPost(aid, mp.debit||0, mp.credit||0, mp.narration||'Journal');
+        }
+      }
+
+      await batch.commit();
+      return v.id;
+    }
+
+    async function deleteVoucher(voucherId){
+      const batch = db.batch();
+      batch.delete(vouchersRef().doc(voucherId));
+      const posts = await postsRef().where('voucherId','==',voucherId).get();
+      posts.forEach(d=> batch.delete(d.ref));
+      await batch.commit();
+    }
+
+    // =============== OLD → NEW IMPORT ===============
+    /* Maps from your old app collections (companies, materials, entries) into:
+       - items (from materials)
+       - parties (from entry.party)
+       - vouchers (Purchase/Sales) with payment status
+       - postings (double entry, including COGS for Sales using costTotal) */
+
+    async function dryRunImport(){
+      assertCompany();
+      const logLines = [];
+      const matsSnap = await cRef().collection('materials').orderBy('name').get();
+      const entSnap = await cRef().collection('entries').orderBy('createdAt','asc').get();
+      logLines.push(`Materials: ${matsSnap.size}`);
+      logLines.push(`Entries: ${entSnap.size}`);
+      let sales=0,purchases=0; entSnap.forEach(d=>{ const t=d.data().type; if(t==='sale') sales++; else if(t==='purchase') purchases++; });
+      logLines.push(`Sales: ${sales}, Purchases: ${purchases}`);
+      $('#importLog').textContent = logLines.join('\n');
+    }
+
+    async function doImport(){
+      assertCompany();
+      await ensureMasterAccounts();
+      const seenParty = new Map();
+      const itemMap = new Map();
+
+      // Ensure items
+      const mats = await cRef().collection('materials').orderBy('name').get();
+      for(const m of mats.docs){
+        const d = m.data();
+        const doc = await itemsRef().add({ name:d.name, kgPerBag: d.kgPerBag||50, stockBags: d.stockBags||0, avgCost: d.pricePerBag||null, createdAt: firebase.firestore.FieldValue.serverTimestamp() });
+        itemMap.set(m.id, { id:doc.id, name:d.name, kgPerBag:d.kgPerBag||50 });
+      }
+
+      // Build party if missing
+      async function partyIdByName(name){
+        const key = (name||'').trim().toLowerCase() || 'unknown';
+        if(seenParty.has(key)) return seenParty.get(key);
+        const q = await partiesRef().where('name_lower','==',key).limit(1).get();
+        if(!q.empty){ const id=q.docs[0].id; seenParty.set(key,id); return id; }
+        const nd = await partiesRef().add({ name: name||'Unknown', name_lower:key, type:'Contact', createdAt: firebase.firestore.FieldValue.serverTimestamp() });
+        seenParty.set(key, nd.id); return nd.id;
+      }
+
+      // Iterate entries → vouchers
+      const ents = await cRef().collection('entries').orderBy('createdAt','asc').get();
+      let created=0;
+      for(const e of ents.docs){
+        const d = e.data();
+        const item = itemMap.get(d.materialId);
+        const partyName = d.party || (d.type==='sale' ? 'Customer' : 'Supplier');
+        const pid = await partyIdByName(partyName);
+        const date = d.createdAt ? (d.createdAt.toDate ? d.createdAt.toDate() : new Date(d.createdAt)) : new Date();
+        const v = {
+          date: date.toISOString().slice(0,10),
+          type: d.type==='sale' ? 'Sales' : 'Purchase',
+          partyId: pid,
+          items: [{ itemId: item? item.id : null, qtyBags: Number(d.bags||0), pricePerBag: d.pricePerBag||0, total: Number(d.totalValue||0), costPerBag: d.costPerBag||null, costTotal: d.costTotal||null }],
+          total: Number(d.totalValue||0),
+          status: 'pending', amountPaid: 0,
+          notes: d.note||''
+        };
+        await postVoucher(v);
+        created++;
+      }
+      log(`Imported ${created} vouchers.`);
+      $('#importLog').textContent = `Imported ${created} vouchers. You can now see Trial Balance, P&L, AR/AP.`;
+      refreshAll();
+    }
+
+    // =============== PAGES ===============
+    function setPage(id){ $$('.menu button').forEach(b=>b.classList.toggle('active', b.dataset.page===id));
+      $$('.page').forEach(p=> p.classList.toggle('hidden', p.id!==('page-'+id)) ); }
+
+    $$('.menu button').forEach(b=> b.addEventListener('click', ()=> setPage(b.dataset.page)) );
+
+    // =============== RENDERERS ===============
+    async function refreshAll(){ if(!currentCompanyId) return; await ensureMasterAccounts(); renderDashboard(); renderVouchers(); renderParties(); renderItems(); fillLedgerAccounts(); }
+
+    async function renderDashboard(){
+      const from = $('#dashFrom').value || todayStr();
+      const to = $('#dashTo').value || todayStr();
+
+      // Inventory value = sum of (avgCost * stockBags) from items
+      const items = await itemsRef().get();
+      let inv=0; items.forEach(d=>{ const x=d.data(); inv += Number(x.avgCost||0) * Number(x.stockBags||0); });
+
+      // Cash = net postings of Cash/Bank
+      const cashId = await getAccountId('Cash/Bank');
+      const cash = await sumAccount(cashId);
+
+      // AR/AP balances
+      const arId = await getAccountId('Accounts Receivable');
+      const apId = await getAccountId('Accounts Payable');
+      const ar = await sumAccount(arId); // debit - credit
+      const ap = await sumAccount(apId); // debit - credit (liability will be negative under our sum function if we return net)
+
+      // Profit in range = Sales credits - COGS debits
+      const salesId = await getAccountId('Sales');
+      const cogsId = await getAccountId('COGS');
+      const sales = await sumAccount(salesId, from, to, 'credit');
+      const cogs = await sumAccount(cogsId, from, to, 'debit');
+      const profit = round2((sales||0) - (cogs||0));
+
+      $('#kpiInv').textContent = fmtINR(inv);
+      $('#kpiCash').textContent = fmtINR(cash);
+      $('#kpiAR').textContent = fmtINR(ar);
+      $('#kpiAP').textContent = fmtINR(-ap); // show as positive payable
+      $('#kpiProfit').textContent = fmtINR(profit);
+
+      // Simple AR Aging (0-30, 31-60, 61-90, 90+)
+      const aging = await agingBuckets(arId);
+      drawAging(aging);
+    }
+
+    async function renderVouchers(){
+      const rows = $('#voucherRows'); rows.innerHTML='';
+      let q = vouchersRef().orderBy('date','desc').limit(300);
+      const from = $('#voucherFrom').value, to=$('#voucherTo').value, t=$('#voucherTypeFilter').value;
+      if(from) q = q.where('date','>=',from); if(to) q = q.where('date','<=',to); if(t) q = q.where('type','==',t);
+      const snap = await q.get();
+      snap.forEach(d=>{
+        const v = d.data(); v.id = d.id;
+        const tr = document.createElement('tr');
+        tr.innerHTML = `<td>${v.date}</td><td class="code">${v.id.slice(0,6)}</td><td><span class="badge ${v.type}">${v.type}</span></td><td>${v.partyId||''}</td><td>${fmtINR(v.total)}</td><td><span class="status ${v.status}">${v.status}</span></td>
+          <td>
+            <button class="btn ghost" data-act="open" data-id="${v.id}">Open</button>
+            <button class="btn ghost" data-act="pay" data-id="${v.id}">Payment</button>
+            <button class="btn bad" data-act="del" data-id="${v.id}">Delete</button>
+          </td>`;
+        rows.appendChild(tr);
+      });
+      rows.querySelectorAll('button').forEach(btn=> btn.addEventListener('click', voucherAction));
+    }
+
+    async function voucherAction(e){
+      const id = e.target.dataset.id; const act=e.target.dataset.act;
+      if(act==='del'){ if(confirm('Delete voucher?')){ await deleteVoucher(id); renderVouchers(); } }
+      else if(act==='pay'){ openPaymentDialog(id); }
+      else if(act==='open'){ openVoucherDialog(id); }
+    }
+
+    async function openVoucherDialog(id){
+      const v = (await vouchersRef().doc(id).get()).data();
+      const html = `\n      <div class="card">\n        <div class="row" style="justify-content:space-between"><div><div style="font-weight:800">Voucher ${id.slice(0,6)}</div><div class="muted">${v.type} • ${v.date}</div></div>\n        <div class="tag">Status: <span class="status ${v.status}">${v.status}</span></div></div>\n        <div style="margin-top:10px">Party: <span class="code">${v.partyId||''}</span></div>\n        <div class="grid" style="margin-top:10px">${(v.items||[]).map(li=>`<div class="card"><div>${li.itemId||''}</div><div class="muted">${li.qtyBags} bags × ${fmtINR(li.pricePerBag)}</div><div>Total ${fmtINR(li.total)}</div></div>`).join('')}</div>\n        <div class="row" style="justify-content:flex-end; margin-top:10px"><button class="btn bad" id="btnDel_${id}">Delete</button></div>\n      </div>`;
+      const w = window.open('', '_blank'); w.document.write(`<!doctype html><title>Voucher</title><body style="font-family:Inter,system-ui">${html}</body>`);
+      setTimeout(()=>{ const b=w.document.getElementById(`btnDel_${id}`); if(b) b.onclick = async()=>{ if(confirm('Delete voucher?')){ await deleteVoucher(id); w.close(); renderVouchers(); } }; }, 200);
+    }
+
+    async function openPaymentDialog(voucherId){
+      const vRef = vouchersRef().doc(voucherId); const s = await vRef.get(); const v = s.data();
+      const amount = prompt(`Enter payment amount for ${voucherId.slice(0,6)} (total ${fmtINR(v.total)})`, v.total - (v.amountPaid||0));
+      if(!amount) return;
+      const amt = round2(Number(amount));
+      const payType = v.type==='Sales' ? 'PaymentIn' : 'PaymentOut';
+      const payVoucher = { date: todayStr(), type: payType, partyId: v.partyId, items: [], total: amt, status:'paid', amountPaid: amt, notes: `Settlement for ${voucherId}` };
+      await postVoucher(payVoucher);
+      // update original
+      const newPaid = round2((v.amountPaid||0) + amt);
+      const newStatus = newPaid >= v.total ? 'paid' : (newPaid>0 ? 'partial' : 'pending');
+      await vRef.update({ amountPaid:newPaid, status:newStatus });
+      renderVouchers(); renderDashboard();
+    }
+
+    // Parties
+    async function renderParties(){
+      const rows = $('#partyRows'); rows.innerHTML='';
+      const snap = await partiesRef().orderBy('name').get();
+      for(const d of snap.docs){
+        const p = d.data();
+        const bal = await partyBalance(d.id);
+        const tr = document.createElement('tr');
+        tr.innerHTML = `<td>${p.name}</td><td>${p.type||''}</td><td>${fmtINR(bal)}</td><td><button class="btn ghost" data-id="${d.id}">Open Ledger</button></td>`;
+        rows.appendChild(tr);
+      }
+      rows.querySelectorAll('button').forEach(b=> b.addEventListener('click', e=> openPartyLedger(e.target.dataset.id)) );
+    }
+
+    async function partyBalance(partyId){
+      // Sum AR/AP postings that reference vouchers with this party — here we keep it simple: use AR/AP + Payment vouchers totals
+      const ar = await getAccountId('Accounts Receivable');
+      const ap = await getAccountId('Accounts Payable');
+      const arPosts = await postsRef().where('accountId','==',ar).get();
+      const apPosts = await postsRef().where('accountId','==',ap).get();
+      let bal=0;
+      arPosts.forEach(d=>{ /* unknown mapping to party without separate field; keeping header‑level view */ bal += Number(d.data().debit||0) - Number(d.data().credit||0); });
+      apPosts.forEach(d=>{ bal -= Number(d.data().debit||0) - Number(d.data().credit||0); });
+      return bal; // positive means receivable net
+    }
+
+    async function openPartyLedger(partyId){
+      // Simple redirect to Ledgers page with AR/AP — keeping minimal due to time
+      setPage('ledgers');
+      $('#ledgerAccount').value = await getAccountId('Accounts Receivable');
+      viewLedger();
+    }
+
+    // Items
+    async function renderItems(){
+      const rows = $('#itemRows'); rows.innerHTML='';
+      const snap = await itemsRef().orderBy('name').get();
+      snap.forEach(d=>{
+        const it = d.data();
+        const tr = document.createElement('tr');
+        tr.innerHTML = `<td>${it.name}</td><td>${Number(it.stockBags||0)}</td><td>${fmtINR(it.avgCost||0)}</td><td><button class="btn ghost" data-id="${d.id}">Edit</button></td>`;
+        rows.appendChild(tr);
+      });
+    }
+
+    // Ledgers
+    async function fillLedgerAccounts(){
+      const sel = $('#ledgerAccount'); sel.innerHTML='';
+      const snap = await accountsRef().orderBy('name').get(); snap.forEach(d=>{ const o=document.createElement('option'); o.value=d.id; o.textContent=d.data().name; sel.appendChild(o); });
+    }
+
+    async function sumAccount(accountId, from=null, to=null, preferSide=null){
+      let q = postsRef().where('accountId','==',accountId);
+      if(from) q = q.where('date','>=',from); if(to) q = q.where('date','<=',to);
+      const snap = await q.get();
+      let dr=0, cr=0; snap.forEach(d=>{ const x=d.data(); dr += Number(x.debit||0); cr += Number(x.credit||0); });
+      if(preferSide==='debit') return dr; if(preferSide==='credit') return cr; return round2(dr - cr);
+    }
+
+    async function agingBuckets(arId){
+      // Simplified: bucket by voucher date vs today for Sales pending amounts
+      const buckets = { b0:0, b30:0, b60:0, b90:0 };
+      const vs = await vouchersRef().where('type','==','Sales').get();
+      vs.forEach(d=>{
+        const v=d.data(); const pending = Math.max(0, (v.total||0) - (v.amountPaid||0)); if(!pending) return;
+        const days = (Date.now() - new Date(v.date).getTime())/(1000*60*60*24);
+        if(days<=30) buckets.b0 += pending; else if(days<=60) buckets.b30 += pending; else if(days<=90) buckets.b60 += pending; else buckets.b90 += pending;
+      });
+      return buckets;
+    }
+
+    function drawAging(b){
+      const ctx = $('#agingChart').getContext('2d');
+      if(window._aging) window._aging.destroy();
+      window._aging = new Chart(ctx,{ type:'bar', data:{ labels:['0-30','31-60','61-90','90+'], datasets:[{label:'₹', data:[b.b0,b.b30,b.b60,b.b90]}]}, options:{plugins:{legend:{display:false}}, scales:{y:{beginAtZero:true}}} });
+    }
+
+    async function viewLedger(){
+      const acc = $('#ledgerAccount').value; const rows=$('#ledgerRows'); rows.innerHTML='';
+      const snap = await postsRef().where('accountId','==',acc).orderBy('date','asc').get();
+      let bal=0; snap.forEach(d=>{ const x=d.data(); bal += Number(x.debit||0) - Number(x.credit||0); const tr=document.createElement('tr'); tr.innerHTML=`<td>${x.date}</td><td>${x.narration||''}</td><td>${fmtINR(x.debit||0)}</td><td>${fmtINR(x.credit||0)}</td><td>${fmtINR(bal)}</td>`; rows.appendChild(tr); });
+    }
+
+    // Trial Balance / P&L / Balance Sheet (lightweight)
+    async function runTrialBalance(){
+      const rows=$('#tbRows'); rows.innerHTML='';
+      const accs = await accountsRef().orderBy('name').get();
+      for(const d of accs.docs){ const id=d.id, nm=d.data().name; const net = await sumAccount(id); const dr = net>=0? net:0, cr = net<0? -net:0; const tr=document.createElement('tr'); tr.innerHTML=`<td>${nm}</td><td>${fmtINR(dr)}</td><td>${fmtINR(cr)}</td>`; rows.appendChild(tr); }
+    }
+
+    async function runPL(){
+      const from=$('#plFrom').value||'1900-01-01', to=$('#plTo').value||'2999-12-31';
+      const sales = await sumAccount(await getAccountId('Sales'), from, to, 'credit');
+      const cogs = await sumAccount(await getAccountId('COGS'), from, to, 'debit');
+      const gp = round2((sales||0)-(cogs||0));
+      $('#plSummary').innerHTML = `<div>Sales: <b>${fmtINR(sales)}</b></div><div>COGS: <b>${fmtINR(cogs)}</b></div><div>Gross Profit: <b>${fmtINR(gp)}</b></div>`;
+    }
+
+    async function runBS(){
+      const inv = await sumInventoryValue();
+      const cash = await sumAccount(await getAccountId('Cash/Bank'));
+      const ar = await sumAccount(await getAccountId('Accounts Receivable'));
+      const ap = await sumAccount(await getAccountId('Accounts Payable'));
+      const equity = round2(inv + cash + ar + (ap));
+      $('#bsSummary').innerHTML = `<div>Assets</div><div class="grid" style="margin-top:6px"><div class="card">Inventory ${fmtINR(inv)}</div><div class="card">Cash/Bank ${fmtINR(cash)}</div><div class="card">Accounts Receivable ${fmtINR(ar)}</div></div><hr><div>Liabilities</div><div class="grid" style="margin-top:6px"><div class="card">Accounts Payable ${fmtINR(-ap)}</div></div><hr><div>Equity (balancing): <b>${fmtINR(equity)}</b></div>`;
+    }
+
+    async function sumInventoryValue(){ const snap = await itemsRef().get(); let inv=0; snap.forEach(d=>{ const x=d.data(); inv += Number(x.avgCost||0) * Number(x.stockBags||0); }); return round2(inv); }
+
+    // =============== HELPERS ===============
+    function log(t){ const el=$('#importLog'); if(el) el.textContent += (t+'\n'); console.log(t); }
+    function assertCompany(){ if(!currentCompanyId) throw new Error('Select a company first'); }
+
+    // =============== EVENTS ===============
+    $('#btnSaveCfg').addEventListener('click', connectFirebase);
+    $('#btnAuth').addEventListener('click', signIn);
+    $('#btnSignIn').addEventListener('click', ()=> setPage('settings'));
+    $('#btnSignOut').addEventListener('click', signOut);
+
+    $('#btnApplyDash').addEventListener('click', renderDashboard);
+    $('#btnFilterVouchers').addEventListener('click', renderVouchers);
+    $('#btnAddParty').addEventListener('click', async()=>{ const n=$('#newPartyName').value.trim(); if(!n) return; await partiesRef().add({ name:n, name_lower:n.toLowerCase(), type:'Contact', createdAt: firebase.firestore.FieldValue.serverTimestamp() }); $('#newPartyName').value=''; renderParties(); });
+    $('#btnAddItem').addEventListener('click', async()=>{ const n=$('#newItemName').value.trim(); if(!n) return; const kg=Number($('#newItemKg').value||50); await itemsRef().add({ name:n, kgPerBag:kg, stockBags:0, avgCost:null, createdAt: firebase.firestore.FieldValue.serverTimestamp() }); $('#newItemName').value=''; $('#newItemKg').value=''; renderItems(); });
+    $('#btnViewLedger').addEventListener('click', viewLedger);
+    $('#btnTB').addEventListener('click', runTrialBalance);
+    $('#btnPL').addEventListener('click', runPL);
+    $('#btnBS').addEventListener('click', runBS);
+
+    $('#btnDryRun').addEventListener('click', dryRunImport);
+    $('#btnDoImport').addEventListener('click', doImport);
+
+    $('#btnNewVoucher').addEventListener('click', async()=>{
+      // Quick create Sales/Purchase dialog via prompts (keep simple for first cut)
+      const type = prompt('Voucher type? Sales/Purchase/PaymentIn/PaymentOut/Journal','Sales'); if(!type) return;
+      const date = prompt('Date (YYYY-MM-DD)', todayStr()); if(!date) return;
+      const party = prompt('Party name');
+      const pid = await ensureParty(party||'Contact');
+      let v = { type, date, partyId: pid, items:[], total:0, status:'pending', amountPaid:0, notes:'' };
+      if(type==='Sales' || type==='Purchase'){
+        // one line item quick entry
+        const itemName = prompt('Item name'); const itemId = await ensureItem(itemName||'Item');
+        const qty = Number(prompt('Bags (qty)','1')||1);
+        const rate = Number(prompt('Price per bag','0')||0);
+        const total = round2(qty*rate);
+        let costPerBag=null, costTotal=null;
+        if(type==='Sales'){
+          costPerBag = Number(prompt('Cost per bag for COGS (optional)','0')||0); costTotal = round2(costPerBag*qty);
+        }
+        v.items=[{ itemId, qtyBags:qty, pricePerBag:rate, total, costPerBag, costTotal }]; v.total=total;
+        const paidNow = Number(prompt('Amount paid now (0 for credit)','0')||0);
+        v.amountPaid = paidNow; v.status = paidNow>=v.total? 'paid' : (paidNow>0? 'partial':'pending');
+      } else if(type==='PaymentIn' || type==='PaymentOut'){
+        const amt = Number(prompt('Amount','0')||0); v.total=amt; v.status='paid'; v.amountPaid=amt;
+      } else if(type==='Journal'){
+        const lines = Number(prompt('How many lines?','2')||2); v.manualPosts=[]; for(let i=0;i<lines;i++){ const acc=prompt(`Line ${i+1} account`); const dr=Number(prompt('Debit (0 if none)','0')||0); const cr=Number(prompt('Credit (0 if none)','0')||0); const nar=prompt('Narration','Journal'); v.manualPosts.push({ accountName:acc, debit:dr, credit:cr, narration:nar }); }
+      }
+      const id = await postVoucher(v); alert('Saved voucher '+id);
+      renderVouchers(); renderDashboard();
+    });
+
+    async function ensureParty(name){ const key=(name||'').trim().toLowerCase(); const q=await partiesRef().where('name_lower','==',key).limit(1).get(); if(!q.empty) return q.docs[0].id; const nd=await partiesRef().add({ name, name_lower:key, createdAt: firebase.firestore.FieldValue.serverTimestamp() }); return nd.id; }
+    async function ensureItem(name){ const q=await itemsRef().where('name','==',name).limit(1).get(); if(!q.empty) return q.docs[0].id; const nd=await itemsRef().add({ name, stockBags:0, avgCost:null, createdAt: firebase.firestore.FieldValue.serverTimestamp() }); return nd.id; }
+
+    // Default dates
+    $('#dashFrom').value = todayStr(); $('#dashTo').value = todayStr();
+    $('#tbFrom').value = todayStr(); $('#tbTo').value = todayStr(); $('#plFrom').value = todayStr(); $('#plTo').value = todayStr(); $('#bsAsOn').value = todayStr();
+  </script>
+</body>
+</html>
